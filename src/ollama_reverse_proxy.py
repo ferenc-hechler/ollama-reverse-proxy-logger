@@ -1,0 +1,232 @@
+import argparse
+import http.client
+import socketserver
+import sys
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import urlparse
+
+
+
+def logp(message, end="\n", file=sys.stdout, flush=False):
+    print(message, end=end, file=file, flush=flush)
+
+
+HOP_BY_HOP_HEADERS = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+}
+
+
+class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def handle_error(self, request, client_address):
+        # Replace expected client disconnect tracebacks with a short message.
+        _exc_type, exc_value, _tb = sys.exc_info()
+        if isinstance(exc_value, (ConnectionResetError, BrokenPipeError)):
+            logp("connection reset", flush=True)
+            return
+        super().handle_error(request, client_address)
+
+
+
+
+class ReverseProxyHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    target = None
+
+    def do_GET(self):
+        self._proxy_request()
+
+    def do_POST(self):
+        self._proxy_request()
+
+    def do_PUT(self):
+        self._proxy_request()
+
+    def do_PATCH(self):
+        self._proxy_request()
+
+    def do_DELETE(self):
+        self._proxy_request()
+
+    def do_OPTIONS(self):
+        self._proxy_request()
+
+    def do_HEAD(self):
+        self._proxy_request()
+
+    def _proxy_request(self):
+        target = self.target
+        if target is None:
+            self.send_error(500, "Proxy target is not configured")
+            return
+
+        try:
+            request_body = self._read_request_body()
+            self._log_request(request_body)
+
+            upstream_conn = self._create_upstream_connection(target)
+            upstream_headers = self._build_upstream_headers(target)
+
+            upstream_conn.request(
+                self.command,
+                self.path,
+                body=request_body if request_body else None,
+                headers=upstream_headers,
+            )
+
+            upstream_response = upstream_conn.getresponse()
+            self._send_upstream_response(upstream_response)
+            upstream_conn.close()
+        except Exception as exc:
+            logp(f"[proxy] error: {exc}", file=sys.stderr, flush=True)
+            self.send_error(502, f"Bad gateway: {exc}")
+
+    def _read_request_body(self):
+        content_length = self.headers.get("Content-Length")
+        if content_length is None:
+            return b""
+
+        try:
+            length = int(content_length)
+        except ValueError:
+            return b""
+
+        if length <= 0:
+            return b""
+
+        return self.rfile.read(length)
+
+    def _build_upstream_headers(self, target):
+        upstream_headers = {}
+        for name, value in self.headers.items():
+            lower_name = name.lower()
+            if lower_name in HOP_BY_HOP_HEADERS:
+                continue
+            if lower_name == "host":
+                continue
+            upstream_headers[name] = value
+
+        upstream_headers["Host"] = target.netloc
+        return upstream_headers
+
+    def _create_upstream_connection(self, target):
+        if target.scheme == "https":
+            return http.client.HTTPSConnection(target.hostname, target.port or 443, timeout=300)
+        return http.client.HTTPConnection(target.hostname, target.port or 80, timeout=300)
+
+    def _send_upstream_response(self, upstream_response):
+        status = upstream_response.status
+        reason = upstream_response.reason
+        self.send_response(status, reason)
+
+        response_headers = upstream_response.getheaders()
+        upstream_transfer_encoding = (upstream_response.getheader("Transfer-Encoding") or "").lower()
+        upstream_content_length = upstream_response.getheader("Content-Length")
+        use_chunked_downstream = "chunked" in upstream_transfer_encoding or upstream_content_length is None
+
+        for name, value in response_headers:
+            lower_name = name.lower()
+            if lower_name in HOP_BY_HOP_HEADERS:
+                continue
+            if use_chunked_downstream and lower_name == "content-length":
+                continue
+            self.send_header(name, value)
+
+        if use_chunked_downstream:
+            self.send_header("Transfer-Encoding", "chunked")
+
+        self.end_headers()
+
+        if self.command == "HEAD":
+            return
+
+        logp(f"\n=== RESPONSE {status} {reason} ===", flush=True)
+        for name, value in response_headers:
+            logp(f"{name}: {value}", flush=True)
+        logp("--- body ---", flush=True)
+
+        while True:
+            chunk = upstream_response.read(4096)
+            if not chunk:
+                break
+
+            self._log_body_chunk(chunk)
+
+            if use_chunked_downstream:
+                self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
+                self.wfile.write(chunk)
+                self.wfile.write(b"\r\n")
+            else:
+                self.wfile.write(chunk)
+
+            self.wfile.flush()
+
+        if use_chunked_downstream:
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+
+        logp("", flush=True)
+
+    def _log_request(self, request_body):
+        logp(f"\n=== REQUEST {self.command} {self.path} ===", flush=True)
+        for name, value in self.headers.items():
+            logp(f"{name}: {value}", flush=True)
+        logp("--- body ---", flush=True)
+        if request_body:
+            self._log_body_chunk(request_body)
+        logp("", flush=True)
+
+    @staticmethod
+    def _log_body_chunk(data):
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = data.decode("latin-1", errors="replace")
+        logp(text, end="", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Simple reverse proxy with stdout logging")
+    parser.add_argument(
+        "--listen-host",
+        default="0.0.0.0",
+        help="Host address to bind to (default: 0.0.0.0)",
+    )
+    parser.add_argument(
+        "--listen-port",
+        type=int,
+        default=11434,
+        help="Port to bind to (default: 8080)",
+    )
+    parser.add_argument(
+        "--target-url",
+        help="Target base URL, e.g. http://localhost:11434",
+        default="http://localhost:11535",
+    )
+    args = parser.parse_args()
+
+    target = urlparse(args.target_url)
+    if target.scheme not in {"http", "https"} or not target.netloc:
+        raise ValueError("--target-url must be a full URL like http://localhost:11434")
+
+    handler_class = type("ConfiguredReverseProxyHandler", (ReverseProxyHandler,), {"target": target})
+
+    with ThreadingHTTPServer((args.listen_host, args.listen_port), handler_class) as server:
+        logp(
+            f"[proxy] listening on {args.listen_host}:{args.listen_port} -> {args.target_url}",
+            flush=True,
+        )
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
