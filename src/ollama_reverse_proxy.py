@@ -2,14 +2,20 @@ import argparse
 import http.client
 import socketserver
 import sys
+import errno
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
 
 
+def loge(message):
+    logp(message, file=sys.stderr, flush=True)
+
 def logp(message, end="\n", file=sys.stdout, flush=False):
     print(message, end=end, file=file, flush=flush)
 
+def logd(message, end="\n", file=sys.stdout, flush=False):
+    print(message, end=end, file=file, flush=flush)
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -25,13 +31,13 @@ HOP_BY_HOP_HEADERS = {
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = False
 
     def handle_error(self, request, client_address):
         # Replace expected client disconnect tracebacks with a short message.
         _exc_type, exc_value, _tb = sys.exc_info()
         if isinstance(exc_value, (ConnectionResetError, BrokenPipeError)):
-            logp("connection reset", flush=True)
+            loge("connection reset")
             return
         super().handle_error(request, client_address)
 
@@ -87,7 +93,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self._send_upstream_response(upstream_response)
             upstream_conn.close()
         except Exception as exc:
-            logp(f"[proxy] error: {exc}", file=sys.stderr, flush=True)
+            loge(f"[proxy] error: {exc}")
             self.send_error(502, f"Bad gateway: {exc}")
 
     def _read_request_body(self):
@@ -198,8 +204,9 @@ def main():
     parser = argparse.ArgumentParser(description="Simple reverse proxy with stdout logging")
     parser.add_argument(
         "--listen-host",
-        default="0.0.0.0",
-        help="Host address to bind to (default: 0.0.0.0)",
+        
+        default="127.0.0.1",  # "0.0.0.0"
+        help="Host address to bind to (default: 127.0.0.1)",
     )
     parser.add_argument(
         "--listen-port",
@@ -220,12 +227,16 @@ def main():
 
     handler_class = type("ConfiguredReverseProxyHandler", (ReverseProxyHandler,), {"target": target})
 
-    with ThreadingHTTPServer((args.listen_host, args.listen_port), handler_class) as server:
-        logp(
-            f"[proxy] listening on {args.listen_host}:{args.listen_port} -> {args.target_url}",
-            flush=True,
-        )
-        server.serve_forever()
+    try:
+        with ThreadingHTTPServer((args.listen_host, args.listen_port), handler_class) as server:
+            loge(f"[proxy] listening on {args.listen_host}:{args.listen_port} -> {args.target_url}")
+            server.serve_forever()
+    except OSError as e:
+        if e.errno == errno.EADDRINUSE:
+            loge(f"Error: Port {args.listen_port} is already in use.")
+        else:
+            loge(f"Error: Could not start server: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
