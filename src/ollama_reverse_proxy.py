@@ -3,7 +3,10 @@ import http.client
 import socket
 import socketserver
 import sys
+import time
 import errno
+import threading
+import os
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
@@ -52,6 +55,11 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     target = None
 
+    def log_message(self, format, *args):
+        # Diese Methode einfach leer lassen, um die Standard-Logs zu unterdrücken
+        #pass
+        super().log_message(format, *args)
+    
     def do_GET(self):
         self._proxy_request()
 
@@ -65,7 +73,23 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         self._proxy_request()
 
     def do_DELETE(self):
-        self._proxy_request()
+        if self.path == "/kill_ollama_reverse_proxy":
+            loge("Received request to kill the reverse proxy.")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Reverse proxy is shutting down.")
+            # Shutdown the server in a separate thread to avoid blocking
+            def shutdown_and_exit():
+                try:
+                    self.server.shutdown()
+                    self.server.server_close()
+                except Exception as e:
+                    loge(f"Error during shutdown: {e}")
+                finally:
+                    os._exit(0)
+            threading.Thread(target=shutdown_and_exit).start()
+        else:
+            self._proxy_request()
 
     def do_OPTIONS(self):
         self._proxy_request()
@@ -204,7 +228,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
 
         logp("", flush=True)
 
-    def _log_request(self, request_body):
+    def _log_request_details(self, request_body):
         logp(f"\n=== REQUEST {self.command} {self.path} ===", flush=True)
         for name, value in self.headers.items():
             logp(f"{name}: {value}", flush=True)
@@ -212,6 +236,25 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         if request_body:
             self._log_body_chunk(request_body)
         logp("", flush=True)
+
+    def _log_request(self, request_body):
+        match self.command:
+            case "HEAD":
+                logp(f"check (HEAD {self.path})", flush=True)
+            case "GET":
+                match self.path:
+                    case "/api/tags":
+                        logp(f"LIST MODELS (GET {self.path})", flush=True)
+                    case _:
+                        self._log_request_details(request_body)
+            case _:
+                logp(f"\n=== REQUEST {self.command} {self.path} ===", flush=True)
+                for name, value in self.headers.items():
+                    logp(f"{name}: {value}", flush=True)
+                logp("--- body ---", flush=True)
+                if request_body:
+                    self._log_body_chunk(request_body)
+                logp("", flush=True)
 
     @staticmethod
     def _log_body_chunk(data):
@@ -222,26 +265,43 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         logp(text, end="", flush=True)
 
 
+def kill_running_ollama_reverse_proxy(host, port):
+    # send HTTP DELETE request to /kill_ollama_reverse_proxy
+    # If host is 0.0.0.0, we should use 127.0.0.1 to connect to the local service
+    target_host = host
+    if host == "0.0.0.0":
+        target_host = "127.0.0.1"
+    loge(f"killing {target_host}:{port}")
+
+    try:
+        conn = http.client.HTTPConnection(target_host, port, timeout=5)
+        conn.request("DELETE", "/kill_ollama_reverse_proxy")
+        conn.getresponse()
+        conn.close()
+    except Exception as e:
+        loge(f"Failed to kill running proxy: {e}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Simple reverse proxy with stdout logging")
     parser.add_argument(
         "--listen-host",
-        
         default="127.0.0.1",  # "0.0.0.0"
         help="Host address to bind to (default: 127.0.0.1)",
     )
     parser.add_argument(
         "--listen-port",
         type=int,
-        #default=11434,
-        default=11535,
+        default=11434,
+        #default=11535,
         help="Port to bind to (default: 8080)",
     )
     parser.add_argument(
         "--target-url",
         help="Target base URL, e.g. http://localhost:11434",
         #default="http://localhost:11535",
-        default="http://localhost:11434",
+        #default="http://localhost:11434",
+        default="http://192.168.2.118:11434",
     )
     args = parser.parse_args()
 
@@ -251,16 +311,21 @@ def main():
 
     handler_class = type("ConfiguredReverseProxyHandler", (ReverseProxyHandler,), {"target": target})
 
-    try:
-        with ThreadingHTTPServer((args.listen_host, args.listen_port), handler_class) as server:
-            loge(f"[proxy] listening on {args.listen_host}:{args.listen_port} -> {args.target_url}")
-            server.serve_forever()
-    except OSError as e:
-        if e.errno == errno.EADDRINUSE:
-            loge(f"Error: Port {args.listen_port} is already in use.")
-        else:
-            loge(f"Error: Could not start server: {e}")
-        sys.exit(1)
+    for retry in range(2):
+        try:
+            with ThreadingHTTPServer((args.listen_host, args.listen_port), handler_class) as server:
+                loge(f"[proxy] listening on {args.listen_host}:{args.listen_port} -> {args.target_url}")
+                server.serve_forever()
+                break  # Exit the loop if the server starts successfully
+        except OSError as e:
+            if e.errno == errno.EADDRINUSE:
+                loge(f"Error: Port {args.listen_port} is already in use.")
+                kill_running_ollama_reverse_proxy(args.listen_host, args.listen_port)
+                time.sleep(2)  # Wait a moment for the port to be released
+                continue  # Try again in the next iteration
+            else:
+                loge(f"Error: Could not start server {args.listen_host}:{args.listen_port}: {e}")
+                sys.exit(1)
 
 
 if __name__ == "__main__":
