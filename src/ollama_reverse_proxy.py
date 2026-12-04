@@ -1,5 +1,6 @@
 import argparse
 import http.client
+import socket
 import socketserver
 import sys
 import errno
@@ -9,6 +10,7 @@ from urllib.parse import urlparse
 from utils import StopWatch
 
 
+request_counter = 0
 
 def loge(message):
     logp(message, file=sys.stderr, flush=True)
@@ -72,7 +74,10 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         self._proxy_request()
 
     def _proxy_request(self):
+        global request_counter
         sw = StopWatch()
+        request_counter = request_counter + 1
+        id = request_counter
         target = self.target
         if target is None:
             self.send_error(500, "Proxy target is not configured")
@@ -96,9 +101,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self._send_upstream_response(upstream_response)
             upstream_conn.close()
         except Exception as exc:
-            loge(f"[proxy] error: {exc}")
+            loge(f"[proxy-{id}] error: {exc}")
             self.send_error(502, f"Bad gateway: {exc}")
-        logd(f"[proxy] request duration: {sw.duration()}", flush=True)
+        logd(f"[proxy-{id}] request duration: {sw.duration()}", flush=True)
 
     def _read_request_body(self):
         content_length = self.headers.get("Content-Length")
@@ -128,10 +133,23 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         upstream_headers["Host"] = target.netloc
         return upstream_headers
 
+    def resolve_ipv4(self, host: str, port: int) -> str:
+        infos = socket.getaddrinfo(
+            host,
+            port,
+            family=socket.AF_INET,
+            type=socket.SOCK_STREAM,
+        )
+        if not infos:
+            raise OSError(f"Keine IPv4-Adresse für {host}:{port} gefunden")
+        # infos[0][4] ist ein Tupel (ip_adresse, port)
+        return infos[0][4][0]
+
     def _create_upstream_connection(self, target):
+        hostname = self.resolve_ipv4(target.hostname, target.port or 80)
         if target.scheme == "https":
-            return http.client.HTTPSConnection(target.hostname, target.port or 443, timeout=300)
-        return http.client.HTTPConnection(target.hostname, target.port or 80, timeout=300)
+            return http.client.HTTPSConnection(hostname, target.port or 443, timeout=300)
+        return http.client.HTTPConnection(hostname, target.port or 80, timeout=300)
 
     def _send_upstream_response(self, upstream_response):
         status = upstream_response.status

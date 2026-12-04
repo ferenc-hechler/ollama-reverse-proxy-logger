@@ -1,4 +1,5 @@
 import time
+import datetime
 
 
 def pretty_print_seconds(seconds: float) -> str:
@@ -29,8 +30,22 @@ class StopWatch:
 		return pretty_print_seconds(self.seconds())
 
 
+def fmtTimestamp(timestamp:float) -> str:
+	return datetime.datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M:%S.%f")[:-3]
 
-if __name__ == "__main__":	sw = StopWatch()
+def fmtTime(timestamp:float) -> str:
+	# return time.strftime("%H:%M:%S", time.localtime(timestamp))
+	return datetime.datetime.fromtimestamp(timestamp).strftime("%H:%M:%S.%f")[:-3]
+
+def fmtDate(timestamp:float) -> str:
+	return time.strftime("%d.%m.%Y", time.localtime(timestamp))
+
+def fmtSortableTimestamp(timestamp:float) -> str:
+	return time.strftime("%Y%m%d_%H%M%S", time.localtime(timestamp))
+
+
+
+if __name__ == "__main__":	sw = StopWatch()
 	time.sleep(0.5)
 	print(sw.duration())
 	time.sleep(5)
