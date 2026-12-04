@@ -57,8 +57,13 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         # Diese Methode einfach leer lassen, um die Standard-Logs zu unterdrücken
-        #pass
-        super().log_message(format, *args)
+        pass
+        #super().log_message(format, *args)
+        #message = format % args
+        #sys.stderr.write("%s - - [%s] %s\n" %
+        #                 (self.address_string(),
+        #                  self.log_date_time_string(),
+        #                  message.translate(self._control_char_table)))
     
     def do_GET(self):
         self._proxy_request()
@@ -98,10 +103,11 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         self._proxy_request()
 
     def _proxy_request(self):
-        global request_counter
         sw = StopWatch()
+        global request_counter
         request_counter = request_counter + 1
-        id = request_counter
+        self.rid = request_counter
+        self.request_type = self._determine_request_type()
         target = self.target
         if target is None:
             self.send_error(500, "Proxy target is not configured")
@@ -122,12 +128,13 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             )
 
             upstream_response = upstream_conn.getresponse()
-            self._send_upstream_response(upstream_response)
+            self._send_upstream_response(self.rid, upstream_response)
             upstream_conn.close()
         except Exception as exc:
-            loge(f"[proxy-{id}] error: {exc}")
+            loge(f"[proxy-{self.rid}] error: {exc}")
             self.send_error(502, f"Bad gateway: {exc}")
-        logd(f"[proxy-{id}] request duration: {sw.duration()}", flush=True)
+            raise exc
+        logd(f"[proxy-{self.rid}] request duration: {sw.duration()}", flush=True)
 
     def _read_request_body(self):
         content_length = self.headers.get("Content-Length")
@@ -175,7 +182,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             return http.client.HTTPSConnection(hostname, target.port or 443, timeout=300)
         return http.client.HTTPConnection(hostname, target.port or 80, timeout=300)
 
-    def _send_upstream_response(self, upstream_response):
+    def _send_upstream_response(self, id, upstream_response):
         status = upstream_response.status
         reason = upstream_response.reason
         self.send_response(status, reason)
@@ -201,10 +208,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         if self.command == "HEAD":
             return
 
-        logp(f"\n=== RESPONSE {status} {reason} ===", flush=True)
-        for name, value in response_headers:
-            logp(f"{name}: {value}", flush=True)
-        logp("--- body ---", flush=True)
+        self._log_response(status, reason, response_headers)
 
         while True:
             chunk = upstream_response.read(4096)
@@ -237,32 +241,64 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self._log_body_chunk(request_body)
         logp("", flush=True)
 
+    def _log_response_details(self, status, reason, headers):
+        logp(f"\n=== RESPONSE {status} {reason} ===", flush=True)
+        for name, value in headers:
+            logp(f"{name}: {value}", flush=True)
+        logp("--- body ---", flush=True)
+
     def _log_request(self, request_body):
+        match self.request_type:
+            case "CHECK":
+                logp(f"-> CHECK  (HEAD {self.path})", flush=True)
+            case "LIST_MODELS":
+                logp(f"-> LIST MODELS  (GET {self.path})", flush=True)
+            case "UNKNOWN":
+                self._log_request_details(request_body)
+            case _:
+                raise ValueError(f"Unexpected request type: {self.request_type}")
+
+    def _determine_request_type(self) -> str:
         match self.command:
             case "HEAD":
-                logp(f"check (HEAD {self.path})", flush=True)
+                return "CHECK"
             case "GET":
                 match self.path:
                     case "/api/tags":
-                        logp(f"LIST MODELS (GET {self.path})", flush=True)
+                        return "LIST_MODELS"
                     case _:
-                        self._log_request_details(request_body)
+                        return "GET"
             case _:
-                logp(f"\n=== REQUEST {self.command} {self.path} ===", flush=True)
-                for name, value in self.headers.items():
-                    logp(f"{name}: {value}", flush=True)
-                logp("--- body ---", flush=True)
-                if request_body:
-                    self._log_body_chunk(request_body)
-                logp("", flush=True)
+                return "UNKNOWN"
 
-    @staticmethod
-    def _log_body_chunk(data):
+
+    def _log_response(self, status, reason, headers):
+        match self.request_type:
+            case "CHECK":
+                pass
+            case "LIST_MODELS":
+                pass
+            case "UNKNOWN":
+                self._log_response_details(status, reason, headers)
+            case _:
+                raise ValueError(f"Unexpected request type: {self.request_type}")
+
+    #@staticmethod
+    def _log_body_chunk(self, data):
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
             text = data.decode("latin-1", errors="replace")
-        logp(text, end="", flush=True)
+        match self.request_type:
+            case "CHECK":
+                pass
+            case "LIST_MODELS":
+                logp(f"[LM]{text}[/LM]", end="", flush=True)
+            case "UNKNOWN":
+                logp(text, end="", flush=True)
+            case _:
+                raise ValueError(f"Unexpected request type: {self.request_type}")
+
 
 
 def kill_running_ollama_reverse_proxy(host, port):
