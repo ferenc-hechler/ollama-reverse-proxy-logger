@@ -1,0 +1,48 @@
+import time
+
+
+def pretty_print_seconds(seconds: float) -> str:
+	if seconds < 1:
+		return f"{seconds * 1000:.1f}ms"
+	if seconds < 60:
+		return f"{seconds:.1f}s"
+	if seconds < 3600:
+		minutes = int(seconds // 60)
+		seconds = int(seconds) % 60
+		return f"{minutes}:{seconds:02}m"
+	else:
+		hours = int(seconds // 3600)
+		minutes = int((seconds % 3600) // 60)
+		seconds = int(seconds) % 60
+		return f"{hours}:{minutes:02}:{seconds:02}h"
+
+class StopWatch:
+	def __init__(self):
+		self._start = time.time()
+		self._last_stop = self._start
+
+	def seconds(self) -> float:
+		self._last_stop = time.time()
+		return self._last_stop - self._start
+	
+	def duration(self) -> float:
+		return pretty_print_seconds(self.seconds())
+
+
+
+if __name__ == "__main__":	sw = StopWatch()
+	time.sleep(0.5)
+	print(sw.duration())
+	time.sleep(5)
+	print(sw.duration())
+	time.sleep(5)
+	sw._start = sw._start - 45
+	print(sw.duration())
+	time.sleep(5)
+	sw._start = sw._start - 45
+	print(sw.duration())
+	sw._start = sw._start - 3600
+	time.sleep(1)
+	print(sw.duration())
+	
+	

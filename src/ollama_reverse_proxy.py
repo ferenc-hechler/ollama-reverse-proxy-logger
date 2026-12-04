@@ -6,6 +6,8 @@ import errno
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
+from utils import StopWatch
+
 
 
 def loge(message):
@@ -70,6 +72,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         self._proxy_request()
 
     def _proxy_request(self):
+        sw = StopWatch()
         target = self.target
         if target is None:
             self.send_error(500, "Proxy target is not configured")
@@ -95,6 +98,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         except Exception as exc:
             loge(f"[proxy] error: {exc}")
             self.send_error(502, f"Bad gateway: {exc}")
+        logd(f"[proxy] request duration: {sw.duration()}", flush=True)
 
     def _read_request_body(self):
         content_length = self.headers.get("Content-Length")
@@ -211,13 +215,15 @@ def main():
     parser.add_argument(
         "--listen-port",
         type=int,
-        default=11434,
+        #default=11434,
+        default=11535,
         help="Port to bind to (default: 8080)",
     )
     parser.add_argument(
         "--target-url",
         help="Target base URL, e.g. http://localhost:11434",
-        default="http://localhost:11535",
+        #default="http://localhost:11535",
+        default="http://localhost:11434",
     )
     args = parser.parse_args()
 
