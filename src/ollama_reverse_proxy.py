@@ -222,6 +222,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         self._log_response(status, reason, response_headers)
         json_stream = JSONStream()
 
+        first = True
         while True:
             chunk = upstream_response.read(4096)
             if not chunk:
@@ -230,7 +231,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self._log_body_chunk(chunk)
             json_stream.add_data(chunk)
             for json_obj in json_stream:
-                self._log_body_json(json_obj)
+                self._log_body_json(json_obj, first)
+                first = False
 
             if use_chunked_downstream:
                 self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
@@ -244,8 +246,6 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         if use_chunked_downstream:
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
-
-        logp("", flush=True)
 
     def _log_request_details(self, request_body):
         logp(f"\n=== REQUEST {self.command} {self.path} ===", flush=True)
@@ -263,11 +263,27 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         logp("--- body ---", flush=True)
 
     def _log_request(self, request_body):
+        request_json = None if not request_body else json.loads(request_body)
         match self.request_type:
             case "CHECK":
                 logp(f"[{self.rid}] -> CHECK  (HEAD {self.path})", flush=True)
             case "LIST_MODELS":
                 logp(f"[{self.rid}] -> LIST MODELS  (GET {self.path})", flush=True)
+            case "SHOW_MODEL":
+                logp(f"[{self.rid}] -> SHOW MODEL '{request_json.get('model')}' (POST {self.path})", flush=True)
+            case "GENERATE":
+                model = request_json.get("model")
+                prompt = request_json.get("prompt")
+                logp(f"[{self.rid}] -> GENERATE {model}: '{prompt}'")
+            case "CHAT":
+                #logp(json.dumps(request_json, indent=2))
+                model = request_json.get("model")
+                messages = request_json.get("messages", [])
+                logp(f"[{self.rid}] -> CHAT {model}:")
+                for message in messages:
+                    role = message.get("role", "?")
+                    content = message.get("content", "?")
+                    logp(f"  {role}: '{content}'")
             case "UNKNOWN":
                 self._log_request_details(request_body)
             case _:
@@ -283,6 +299,16 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                         return "LIST_MODELS"
                     case _:
                         return "UNKNOWN"
+            case "POST":
+                match self.path:
+                    case "/api/show":
+                        return "SHOW_MODEL"
+                    case "/api/generate":
+                        return "GENERATE"
+                    case "/api/chat":
+                        return "CHAT"
+                    case _:
+                        return "UNKNOWN"
             case _:
                 return "UNKNOWN"
 
@@ -293,14 +319,40 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 pass
             case "LIST_MODELS":
                 pass
+            case "SHOW_MODEL":
+                pass
+            case "GENERATE":
+                pass
+            case "CHAT":
+                pass
             case "UNKNOWN":
                 self._log_response_details(status, reason, headers)
             case _:
                 raise ValueError(f"Unexpected request type: {self.request_type}")
 
+    def _log_request_json(self, json_str):
+        if not json_str:
+            return
+        try:
+            json_obj = json.loads(json_str)
+        except json.JSONDecodeError:
+            loge(f"Failed to decode JSON: {json_str}")
+            return
+        match self.request_type:
+            case "CHECK":
+                pass
+            case "LIST_MODELS":
+                pass
+            case "SHOW_MODEL":
+                logp(json.dumps(json_obj, indent=2))
+            case "UNKNOWN":
+                logp(json.dumps(json_obj), flush=True)
+            case _:
+                raise ValueError(f"Unexpected request type: {self.request_type}")
+
     #@staticmethod
     def _log_body_chunk(self, data):
-        return  # Disable logging of body chunks to avoid cluttering the output
+        #return  # Disable logging of body chunks to avoid cluttering the output
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
@@ -309,13 +361,19 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             case "CHECK":
                 pass
             case "LIST_MODELS":
-                logp(f"[LM]{text}[/LM]", end="", flush=True)
+                pass
+            case "SHOW_MODEL":
+                pass
+            case "GENERATE":
+                pass
+            case "CHAT":
+                pass
             case "UNKNOWN":
                 logp(text, end="", flush=True)
             case _:
                 raise ValueError(f"Unexpected request type: {self.request_type}")
 
-    def _log_body_json(self, json_obj):
+    def _log_body_json(self, json_obj, first):
         match self.request_type:
             case "CHECK":
                 pass
@@ -325,6 +383,35 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 logp(f"  {'-'*40} {'-'*12} {'-'*9}")
                 for model in json_obj.get("models", []):
                     logp(f"  {padr(model['name'],40)} {model['digest'][:12]} {padl(pretty_bytes(int(model['size'])),9)}")
+            case "SHOW_MODEL":
+                format = json_obj.get("details",{}).get("format", "?")
+                family = json_obj.get("details",{}).get("family", "?")
+                parameter_size = json_obj.get("details",{}).get("parameter_size", "?")
+                quantization_level = json_obj.get("details",{}).get("quantization_level", "?")
+                capabilities = json_obj.get("capabilities",[])
+                capabilities_str = ",".join(capabilities) if capabilities else "None"
+                logp(f"  Format: {format}, Family: {family}, Parameters: {parameter_size}, Quantization: {quantization_level}, Capabilities: {capabilities_str}")
+            case "GENERATE":
+                response = json_obj.get("response", "?")
+                done_reason = json_obj.get("done_reason", "?")
+                logp(f"  Response: '{response}'")
+            case "CHAT":
+                #logp(json.dumps(json_obj, indent=2))
+                if first:
+                    role = json_obj.get("message", {}).get("role", "?")
+                    logp(f"  {role}: '", end="")
+                content = json_obj.get("message", {}).get("content", "?")
+                done = json_obj.get("done", False)
+                end = ""
+                if not done:
+                    logp(content, end="", flush=True)
+                else:
+                    #logp(json.dumps(json_obj, indent=2))
+                    eval_count = json_obj.get("eval_count", "?")
+                    eval_duration = int(json_obj.get("eval_duration", "-1000000000"))/1000000000.0
+                    tps = eval_count / eval_duration if eval_duration > 0 else 0
+                    logp(content, end="'\n", flush=True)
+                    logp(f"(eval_count={eval_count}, eval_duration={eval_duration:.1f}s, tok/s={tps:.1f})")
             case "UNKNOWN":
                 logp(json.dumps(json_obj), flush=True)
             case _:
@@ -359,16 +446,16 @@ def main():
     parser.add_argument(
         "--listen-port",
         type=int,
-        #default=11434,
-        default=11535,
+        default=11434,
+        #default=11535,
         help="Port to bind to (default: 8080)",
     )
     parser.add_argument(
         "--target-url",
         help="Target base URL, e.g. http://localhost:11434",
         #default="http://localhost:11535",
-        default="http://localhost:11434",
-        #default="http://192.168.2.118:11434",
+        #default="http://localhost:11434",
+        default="http://192.168.2.118:11434",
     )
     args = parser.parse_args()
 
