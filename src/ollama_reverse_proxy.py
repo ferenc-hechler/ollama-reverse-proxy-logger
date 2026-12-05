@@ -4,25 +4,36 @@ import socket
 import socketserver
 import sys
 import time
+import json
 import errno
 import threading
 import os
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse
 
-from utils import StopWatch
+from utils import StopWatch, pretty_bytes, padl, padr
 
+from json_stream import JSONStream
 
 request_counter = 0
+LOGLEVEL = 30
+
 
 def loge(message):
     logp(message, file=sys.stderr, flush=True)
 
 def logp(message, end="\n", file=sys.stdout, flush=False):
-    print(message, end=end, file=file, flush=flush)
+    if LOGLEVEL >= 20:
+        print(message, end=end, file=file, flush=flush)
 
 def logd(message, end="\n", file=sys.stdout, flush=False):
-    print(message, end=end, file=file, flush=flush)
+    if LOGLEVEL >= 30:
+        print(message, end=end, file=file, flush=flush)
+
+def logv(message, end="\n", file=sys.stdout, flush=False):
+    if LOGLEVEL >= 40:
+        print(message, end=end, file=file, flush=flush)
+
 
 HOP_BY_HOP_HEADERS = {
     "connection",
@@ -128,13 +139,13 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             )
 
             upstream_response = upstream_conn.getresponse()
-            self._send_upstream_response(self.rid, upstream_response)
+            self._send_upstream_response(upstream_response)
             upstream_conn.close()
         except Exception as exc:
             loge(f"[proxy-{self.rid}] error: {exc}")
             self.send_error(502, f"Bad gateway: {exc}")
             raise exc
-        logd(f"[proxy-{self.rid}] request duration: {sw.duration()}", flush=True)
+        logd(f"[{self.rid}] <- {sw.duration()}", flush=True)
 
     def _read_request_body(self):
         content_length = self.headers.get("Content-Length")
@@ -182,7 +193,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             return http.client.HTTPSConnection(hostname, target.port or 443, timeout=300)
         return http.client.HTTPConnection(hostname, target.port or 80, timeout=300)
 
-    def _send_upstream_response(self, id, upstream_response):
+    def _send_upstream_response(self, upstream_response):
         status = upstream_response.status
         reason = upstream_response.reason
         self.send_response(status, reason)
@@ -209,6 +220,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             return
 
         self._log_response(status, reason, response_headers)
+        json_stream = JSONStream()
 
         while True:
             chunk = upstream_response.read(4096)
@@ -216,6 +228,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 break
 
             self._log_body_chunk(chunk)
+            json_stream.add_data(chunk)
+            for json_obj in json_stream:
+                self._log_body_json(json_obj)
 
             if use_chunked_downstream:
                 self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
@@ -250,9 +265,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
     def _log_request(self, request_body):
         match self.request_type:
             case "CHECK":
-                logp(f"-> CHECK  (HEAD {self.path})", flush=True)
+                logp(f"[{self.rid}] -> CHECK  (HEAD {self.path})", flush=True)
             case "LIST_MODELS":
-                logp(f"-> LIST MODELS  (GET {self.path})", flush=True)
+                logp(f"[{self.rid}] -> LIST MODELS  (GET {self.path})", flush=True)
             case "UNKNOWN":
                 self._log_request_details(request_body)
             case _:
@@ -267,7 +282,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                     case "/api/tags":
                         return "LIST_MODELS"
                     case _:
-                        return "GET"
+                        return "UNKNOWN"
             case _:
                 return "UNKNOWN"
 
@@ -285,6 +300,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
 
     #@staticmethod
     def _log_body_chunk(self, data):
+        return  # Disable logging of body chunks to avoid cluttering the output
         try:
             text = data.decode("utf-8")
         except UnicodeDecodeError:
@@ -296,6 +312,21 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 logp(f"[LM]{text}[/LM]", end="", flush=True)
             case "UNKNOWN":
                 logp(text, end="", flush=True)
+            case _:
+                raise ValueError(f"Unexpected request type: {self.request_type}")
+
+    def _log_body_json(self, json_obj):
+        match self.request_type:
+            case "CHECK":
+                pass
+            case "LIST_MODELS":
+                logv(json.dumps(json_obj, indent=2), flush=True)
+                logp(f"  {padr('NAME',40)} {padr('ID',12)} {padl('SIZE',9)}")
+                logp(f"  {'-'*40} {'-'*12} {'-'*9}")
+                for model in json_obj.get("models", []):
+                    logp(f"  {padr(model['name'],40)} {model['digest'][:12]} {padl(pretty_bytes(int(model['size'])),9)}")
+            case "UNKNOWN":
+                logp(json.dumps(json_obj), flush=True)
             case _:
                 raise ValueError(f"Unexpected request type: {self.request_type}")
 
@@ -328,16 +359,16 @@ def main():
     parser.add_argument(
         "--listen-port",
         type=int,
-        default=11434,
-        #default=11535,
+        #default=11434,
+        default=11535,
         help="Port to bind to (default: 8080)",
     )
     parser.add_argument(
         "--target-url",
         help="Target base URL, e.g. http://localhost:11434",
         #default="http://localhost:11535",
-        #default="http://localhost:11434",
-        default="http://192.168.2.118:11434",
+        default="http://localhost:11434",
+        #default="http://192.168.2.118:11434",
     )
     args = parser.parse_args()
 

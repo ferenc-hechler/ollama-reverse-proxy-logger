@@ -17,6 +17,15 @@ def pretty_print_seconds(seconds: float) -> str:
 		seconds = int(seconds) % 60
 		return f"{hours}:{minutes:02}:{seconds:02}h"
 
+def pretty_bytes(size: int) -> str:
+	if size < 1024:
+		return f"{size}b"
+	if size < 1024 * 1024:
+		return f"{size/1024:.1f}kb"
+	if size < 1024 * 1024 * 1024:
+		return f"{size/1024/1024:.1f}Mb"
+	return f"{size/1024/1024/1024:.1f}Gb"
+
 class StopWatch:
 	def __init__(self):
 		self._start = time.time()
@@ -29,7 +38,12 @@ class StopWatch:
 	def duration(self) -> float:
 		return pretty_print_seconds(self.seconds())
 
-
+def padl(text:str, length:int) -> str:
+    return text.rjust(length)
+   
+def padr(text:str, length:int) -> str:
+    return text.ljust(length)
+   
 def fmtTimestamp(timestamp:float) -> str:
 	return datetime.datetime.fromtimestamp(timestamp).strftime("%d.%m.%Y %H:%M:%S.%f")[:-3]
 
