@@ -2,7 +2,7 @@ import time
 import datetime
 
 
-def pretty_print_seconds(seconds: float) -> str:
+def pretty_seconds(seconds: float) -> str:
 	if seconds < 1:
 		return f"{seconds * 1000:.1f}ms"
 	if seconds < 60:
@@ -36,7 +36,7 @@ class StopWatch:
 		return self._last_stop - self._start
 	
 	def duration(self) -> float:
-		return pretty_print_seconds(self.seconds())
+		return pretty_seconds(self.seconds())
 
 def padl(text:str, length:int) -> str:
     return text.rjust(length)

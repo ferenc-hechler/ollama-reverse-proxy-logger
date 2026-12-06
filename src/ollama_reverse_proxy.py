@@ -8,12 +8,21 @@ import json
 import errno
 import threading
 import os
+import dotenv
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse
-
-from utils import StopWatch, pretty_bytes, padl, padr
-
+from utils import StopWatch, pretty_bytes, pretty_seconds, padl, padr
 from json_stream import JSONStream
+
+dotenv.load_dotenv()  # Load environment variables from .env file
+
+DEFAULT_PORT = int(os.getenv("DEFAULT_PORT", "11535"))           # "11434"
+DEFAULT_HOST = os.getenv("DEFAULT_HOST", "localhost")
+DEFAULT_TARGET = os.getenv("DEFAULT_TARGET", "localhost:11434")  # "http://192.168.2.xxx:11434",
+
+print(f"DEFAULT_HOST: {DEFAULT_HOST}")
+print(f"DEFAULT_PORT: {DEFAULT_PORT}")
+print(f"DEFAULT_TARGET: {DEFAULT_TARGET}")
 
 request_counter = 0
 LOGLEVEL = 30
@@ -33,6 +42,7 @@ def logd(message, end="\n", file=sys.stdout, flush=False):
 def logv(message, end="\n", file=sys.stdout, flush=False):
     if LOGLEVEL >= 40:
         print(message, end=end, file=file, flush=flush)
+
 
 
 HOP_BY_HOP_HEADERS = {
@@ -394,7 +404,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             case "GENERATE":
                 response = json_obj.get("response", "?")
                 done_reason = json_obj.get("done_reason", "?")
-                logp(f"  Response: '{response}'")
+                logp(f"  Response ({done_reason}): '{response}'")
             case "CHAT":
                 #logp(json.dumps(json_obj, indent=2))
                 if first:
@@ -407,11 +417,19 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                     logp(content, end="", flush=True)
                 else:
                     #logp(json.dumps(json_obj, indent=2))
-                    eval_count = json_obj.get("eval_count", "?")
-                    eval_duration = int(json_obj.get("eval_duration", "-1000000000"))/1000000000.0
-                    tps = eval_count / eval_duration if eval_duration > 0 else 0
+                    prompt_eval_duration = int(json_obj.get("prompt_eval_duration", "0"))/1000000000.0
+                    eval_duration = int(json_obj.get("eval_duration", "0"))/1000000000.0
+                    total_duration = int(json_obj.get("total_duration", "0"))/1000000000.0
+                    prompt_eval_count = json_obj.get("prompt_eval_count", 0)
+                    eval_count = json_obj.get("eval_count", 0)
+                    total_count = prompt_eval_count + eval_count
+                    prompt_eval_cached_count = json_obj.get("prompt_eval_cached_count", 0)
+                    ptps = (prompt_eval_count-prompt_eval_cached_count) / prompt_eval_duration if prompt_eval_duration > 0 else 0
+                    etps = eval_count / eval_duration if eval_duration > 0 else 0
+                    ttps = ((prompt_eval_count-prompt_eval_cached_count) + eval_count) / prompt_eval_duration if prompt_eval_duration > 0 else 0
                     logp(content, end="'\n", flush=True)
-                    logp(f"(eval_count={eval_count}, eval_duration={eval_duration:.1f}s, tok/s={tps:.1f})")
+                    cached_prompt = f"(cached {prompt_eval_cached_count})" if prompt_eval_cached_count > 0 else ""
+                    logp(f"(prompt: {prompt_eval_count}{cached_prompt} tok in {pretty_seconds(prompt_eval_duration)} ({ptps:.1f} tok/s), eval: {eval_count} tok in {pretty_seconds(eval_duration)} ({etps:.1f} tok/s), total: {total_count} tok in {pretty_seconds(total_duration)} ({ttps:.1f} tok/s))", flush=True)
             case "UNKNOWN":
                 logp(json.dumps(json_obj), flush=True)
             case _:
@@ -440,22 +458,19 @@ def main():
     parser = argparse.ArgumentParser(description="Simple reverse proxy with stdout logging")
     parser.add_argument(
         "--listen-host",
-        default="127.0.0.1",  # "0.0.0.0"
-        help="Host address to bind to (default: 127.0.0.1)",
+        default=DEFAULT_HOST,  # "127.0.0.1",  # "0.0.0.0",
+        help="Host address to bind to (default: env var $DEFAULT_HOST or '127.0.0.1')",
     )
     parser.add_argument(
         "--listen-port",
         type=int,
-        default=11434,
-        #default=11535,
-        help="Port to bind to (default: 8080)",
+        default=DEFAULT_PORT,  # 11535,
+        help="Port to bind to (default: $DEFAULT_PORT or 11535)",
     )
     parser.add_argument(
         "--target-url",
-        help="Target base URL, e.g. http://localhost:11434",
-        #default="http://localhost:11535",
-        #default="http://localhost:11434",
-        default="http://192.168.2.118:11434",
+        help="Target base URL, e.g. http://localhost:11434 (default: $DEFAULT_TARGET or 'localhost:11434')",
+        default=DEFAULT_TARGET,
     )
     args = parser.parse_args()
 
