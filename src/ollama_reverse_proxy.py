@@ -464,7 +464,25 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                     cached_prompt = f"-{prompt_eval_cached_count}cached " if prompt_eval_cached_count > 0 else ""
                     logp(f"[--- Output: {eval_count} tok/{pretty_seconds(eval_duration)} ({etps:.1f} tok/s), Prompt: {prompt_eval_count}{cached_prompt} tok/{pretty_seconds(prompt_eval_duration)} ({ptps:.1f} tok/s), total: {total_count} tok/{pretty_seconds(total_duration)} ({ttps:.1f} tok/s) ---]")                    
             case "COMPLETIONS":
-                logp(json.dumps(json_obj, indent=2))
+                #logp(json.dumps(json_obj, indent=2))
+                for choice in json_obj.get("choices", []):
+                    content = choice.get("delta", {}).get("content", "")
+                    reasoning = choice.get("delta", {}).get("reasoning", "")
+                    finish_reason = choice.get("finish_reason", None)
+                    thinking = reasoning != ""
+                    if first:
+                        role = choice.get("delta", {}).get("role", "")
+                        logp(f"  {role}: '", end="")
+                        self.thinking = thinking
+                        if thinking:
+                            logp(f"\n[--- Thinking ---]")
+                    else:
+                        if self.thinking and not thinking:
+                            logp(f"\n[--- Done Thinking ---]")
+                            self.thinking = False
+                    logp(f"{reasoning}{content}", end="", flush=True)
+                    if finish_reason == "stop":
+                        logp("'")
             case "UNKNOWN":
                 logp(json.dumps(json_obj), flush=True)
             case _:
