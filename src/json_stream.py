@@ -50,12 +50,15 @@ class JSONStream:
             return
         self._parsed = True
         try:
-            valid_json = json.loads(self._text)
+            json_text = self._text
+            if json_text.startswith('data:'):
+                json_text = json_text[5:]
+            valid_json = json.loads(json_text)
             self._text = ""
         except json.JSONDecodeError as e:
             if e.msg == "Extra data":
-                valid_json = json.loads(self._text[:e.pos])
-                self._text = self._text[e.pos:]
+                valid_json = json.loads(json_text[:e.pos])
+                self._text = json_text[e.pos:]
                 self._parsed = False
             else:
                 valid_json = None

@@ -276,11 +276,13 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         request_json = None if not request_body else json.loads(request_body)
         match self.request_type:
             case "CHECK":
-                logp(f"[{self.rid}] -> CHECK  (HEAD {self.path})", flush=True)
+                logp(f"[{self.rid}] -> CHECK  (HEAD {self.path})")
+            case "VERSION":
+                logp(f"[{self.rid}] -> VERSION  (GET {self.path})")
             case "LIST_MODELS":
-                logp(f"[{self.rid}] -> LIST MODELS  (GET {self.path})", flush=True)
+                logp(f"[{self.rid}] -> LIST MODELS  (GET {self.path})")
             case "SHOW_MODEL":
-                logp(f"[{self.rid}] -> SHOW MODEL '{request_json.get('model')}' (POST {self.path})", flush=True)
+                logp(f"[{self.rid}] -> SHOW MODEL '{request_json.get('model')}' (POST {self.path})")
             case "GENERATE":
                 model = request_json.get("model")
                 prompt = request_json.get("prompt")
@@ -294,6 +296,22 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                     role = message.get("role", "?")
                     content = message.get("content", "?")
                     logp(f"  {role}: '{content}'")
+            case "COMPLETIONS":
+                #logp(json.dumps(request_json, indent=2))
+                model = request_json.get("model")
+                messages = request_json.get("messages", [])
+                logp(f"[{self.rid}] -> COMPLETIONS {model}:")
+                for message in messages:
+                    role = message.get("role", "?")
+                    content = message.get("content", "?")
+                    logp(f"  {role}: '{content}'")
+                tools = request_json.get("tools", [])
+                if tools:
+                    logp(f"  TOOLS:")
+                    for tool in tools:
+                        name = tool.get("function", {}).get("name", "?")
+                        description = tool.get("function", {}).get("description", "?")
+                        logp(f"    {name}: '{description}'")
             case "UNKNOWN":
                 self._log_request_details(request_body)
             case _:
@@ -307,6 +325,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 match self.path:
                     case "/api/tags":
                         return "LIST_MODELS"
+                    case "/api/version":
+                        return "VERSION"
                     case _:
                         return "UNKNOWN"
             case "POST":
@@ -317,6 +337,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                         return "GENERATE"
                     case "/api/chat":
                         return "CHAT"
+                    case "/v1/chat/completions":
+                        return "COMPLETIONS"
                     case _:
                         return "UNKNOWN"
             case _:
@@ -327,6 +349,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         match self.request_type:
             case "CHECK":
                 pass
+            case "VERSION":
+                pass
             case "LIST_MODELS":
                 pass
             case "SHOW_MODEL":
@@ -334,6 +358,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             case "GENERATE":
                 pass
             case "CHAT":
+                pass
+            case "COMPLETIONS":
                 pass
             case "UNKNOWN":
                 self._log_response_details(status, reason, headers)
@@ -370,6 +396,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         match self.request_type:
             case "CHECK":
                 pass
+            case "VERSION":
+                pass
             case "LIST_MODELS":
                 pass
             case "SHOW_MODEL":
@@ -377,6 +405,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             case "GENERATE":
                 pass
             case "CHAT":
+                pass
+            case "COMPLETIONS":
                 pass
             case "UNKNOWN":
                 logp(text, end="", flush=True)
@@ -387,6 +417,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         match self.request_type:
             case "CHECK":
                 pass
+            case "VERSION":
+                version = json_obj.get("version", "?")
+                logp(f"  Version: {version}")
             case "LIST_MODELS":
                 logv(json.dumps(json_obj, indent=2), flush=True)
                 logp(f"  {padr('NAME',40)} {padr('ID',12)} {padl('SIZE',9)}")
@@ -426,10 +459,12 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                     prompt_eval_cached_count = json_obj.get("prompt_eval_cached_count", 0)
                     ptps = (prompt_eval_count-prompt_eval_cached_count) / prompt_eval_duration if prompt_eval_duration > 0 else 0
                     etps = eval_count / eval_duration if eval_duration > 0 else 0
-                    ttps = ((prompt_eval_count-prompt_eval_cached_count) + eval_count) / prompt_eval_duration if prompt_eval_duration > 0 else 0
+                    ttps = ((prompt_eval_count-prompt_eval_cached_count) + eval_count) / total_duration if total_duration > 0 else 0
                     logp(content, end="'\n", flush=True)
-                    cached_prompt = f"(cached {prompt_eval_cached_count})" if prompt_eval_cached_count > 0 else ""
-                    logp(f"(prompt: {prompt_eval_count}{cached_prompt} tok in {pretty_seconds(prompt_eval_duration)} ({ptps:.1f} tok/s), eval: {eval_count} tok in {pretty_seconds(eval_duration)} ({etps:.1f} tok/s), total: {total_count} tok in {pretty_seconds(total_duration)} ({ttps:.1f} tok/s))", flush=True)
+                    cached_prompt = f"-{prompt_eval_cached_count}cached " if prompt_eval_cached_count > 0 else ""
+                    logp(f"[--- Output: {eval_count} tok/{pretty_seconds(eval_duration)} ({etps:.1f} tok/s), Prompt: {prompt_eval_count}{cached_prompt} tok/{pretty_seconds(prompt_eval_duration)} ({ptps:.1f} tok/s), total: {total_count} tok/{pretty_seconds(total_duration)} ({ttps:.1f} tok/s) ---]")                    
+            case "COMPLETIONS":
+                logp(json.dumps(json_obj, indent=2))
             case "UNKNOWN":
                 logp(json.dumps(json_obj), flush=True)
             case _:
