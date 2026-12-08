@@ -51,18 +51,33 @@ class JSONStream:
         self._parsed = True
         try:
             json_text = self._text
-            if json_text.startswith('data:'):
-                json_text = json_text[5:]
+            if json_text.lstrip().startswith('data:'):
+                json_text = json_text.lstrip()[5:]
             valid_json = json.loads(json_text)
+            self._next = valid_json
             self._text = ""
         except json.JSONDecodeError as e:
+            #print(f"---\nJSONDecodeError: '{e.msg}' at position {e.pos}. '{json_text[:e.pos].replace(chr(10), '⏎').replace(chr(13), '␍')}' is valid JSON. Remaining text: '{json_text[e.pos:999].replace(chr(10), '⏎').replace(chr(13), '␍')}'\n")
             if e.msg == "Extra data":
                 valid_json = json.loads(json_text[:e.pos])
                 self._text = json_text[e.pos:]
                 self._parsed = False
-            else:
-                valid_json = None
-        self._next = valid_json
+                self._next = valid_json
+                #print(f"A: '{json.dumps(self._next)}', '{self._text[:999].replace(chr(10), '⏎').replace(chr(13), '␍')}'")
+                return
+            if e.msg == "Expecting value":
+                ok_json = json_text[:e.pos]
+                fail_json = json_text[e.pos:]
+                if ok_json.strip() == "[" and fail_json.strip().startswith("DONE]"):
+                    # remove [DONE] message from the stream and continue parsing
+                    end_pos = json_text.find("]")
+                    self._text = json_text[end_pos+1:]
+                    self.parsed = False
+                    #print(f"B: '{json.dumps(self._next)}', '{self._text[:999].replace(chr(10), '⏎').replace(chr(13), '␍')}'")
+                    self._parse_next()
+                    return
+            # maybe incomplete JSON, do nothing and wait for more data
+            #print(f"C: {self._next}, '{self._text[:999].replace(chr(10), '⏎').replace(chr(13), '␍')}'")
         
     def __iter__(self):
         """Macht das Objekt selbst zu einem Iterator."""
