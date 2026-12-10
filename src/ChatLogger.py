@@ -3,7 +3,6 @@ from typing import List
 from utils import fmtTime
 
 
-
 class Message:
     def __init__(self, content, sender=None, timestamp=None):
         self._sender = sender

@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import urlparse
 from utils import StopWatch, pretty_bytes, pretty_seconds, padl, padr
 from json_stream import JSONStream
+from message_logger import MessageLogger
 
 dotenv.load_dotenv()  # Load environment variables from .env file
 
@@ -57,6 +58,9 @@ HOP_BY_HOP_HEADERS = {
 }
 
 
+MESSAGE_LOGGER = MessageLogger()  # Global instance of MessageLogger
+
+
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
     allow_reuse_address = False
@@ -76,10 +80,10 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     target = None
 
-    def log_message(self, format, *args):
+    def log_message(self, fmt, *args):
         # Diese Methode einfach leer lassen, um die Standard-Logs zu unterdrücken
         pass
-        #super().log_message(format, *args)
+        #super().log_message(fmt, *args)
         #message = format % args
         #sys.stderr.write("%s - - [%s] %s\n" %
         #                 (self.address_string(),
@@ -134,12 +138,28 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self.send_error(500, "Proxy target is not configured")
             return
 
+        MESSAGE_LOGGER.create_message(self.rid, self.request_type)
+
         try:
             request_body = self._read_request_body()
-            self._log_request(request_body)
+            #self._log_request(request_body)
 
             upstream_conn = self._create_upstream_connection(target)
             upstream_headers = self._build_upstream_headers(target)
+
+            # patch request to include usage datafor streaming completions
+            if self.request_type == "COMPLETIONS":
+                request_json = json.loads(request_body)
+                if "stream" in request_json and request_json["stream"] is True:
+                    if not "stream_options" in request_json:
+                        request_json["stream_options"] = {"include_usage": True}
+                    else:
+                        request_json.get("stream_options").update({"include_usage": True})
+                request_body = json.dumps(request_json).encode("utf-8")
+                if "content-length" in upstream_headers:
+                    upstream_headers["content-length"] = len(request_body) if request_body else 0
+            if request_body:
+                MESSAGE_LOGGER.log_request(self.rid, json.loads(request_body))
 
             upstream_conn.request(
                 self.command,
@@ -155,7 +175,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             loge(f"[proxy-{self.rid}] error: {exc}")
             self.send_error(502, f"Bad gateway: {exc}")
             raise exc
-        logd(f"[{self.rid}] <- {sw.duration()}", flush=True)
+        MESSAGE_LOGGER.log_duration_seconds(self.rid, sw.seconds())
+        MESSAGE_LOGGER.show_pretty_message(self.rid)
+        #logd(f"[{self.rid}] <- {sw.duration()}", flush=True)
 
     def _read_request_body(self):
         content_length = self.headers.get("Content-Length")
@@ -232,7 +254,7 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
         self._log_response(status, reason, response_headers)
         json_stream = JSONStream()
 
-        first = True
+        # first = True
         while True:
             chunk = upstream_response.read(4096)
             if not chunk:
@@ -241,8 +263,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self._log_body_chunk(chunk)
             json_stream.add_data(chunk)
             for json_obj in json_stream:
-                self._log_body_json(json_obj, first)
-                first = False
+                # self._log_body_json(json_obj, first)
+                # first = False
+                MESSAGE_LOGGER.log_response(self.rid, json_obj)
 
             if use_chunked_downstream:
                 self.wfile.write(f"{len(chunk):X}\r\n".encode("ascii"))
@@ -427,13 +450,13 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 for model in json_obj.get("models", []):
                     logp(f"  {padr(model['name'],40)} {model['digest'][:12]} {padl(pretty_bytes(int(model['size'])),9)}")
             case "SHOW_MODEL":
-                format = json_obj.get("details",{}).get("format", "?")
+                fmt = json_obj.get("details",{}).get("format", "?")
                 family = json_obj.get("details",{}).get("family", "?")
                 parameter_size = json_obj.get("details",{}).get("parameter_size", "?")
                 quantization_level = json_obj.get("details",{}).get("quantization_level", "?")
                 capabilities = json_obj.get("capabilities",[])
                 capabilities_str = ",".join(capabilities) if capabilities else "None"
-                logp(f"  Format: {format}, Family: {family}, Parameters: {parameter_size}, Quantization: {quantization_level}, Capabilities: {capabilities_str}")
+                logp(f"  Format: {fmt}, Family: {family}, Parameters: {parameter_size}, Quantization: {quantization_level}, Capabilities: {capabilities_str}")
             case "GENERATE":
                 response = json_obj.get("response", "?")
                 done_reason = json_obj.get("done_reason", "?")
@@ -445,7 +468,6 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                     logp(f"  {role}: '", end="")
                 content = json_obj.get("message", {}).get("content", "?")
                 done = json_obj.get("done", False)
-                end = ""
                 if not done:
                     logp(content, end="", flush=True)
                 else:
@@ -533,7 +555,7 @@ def main():
 
     handler_class = type("ConfiguredReverseProxyHandler", (ReverseProxyHandler,), {"target": target})
 
-    for retry in range(2):
+    for _ in range(2):
         try:
             with ThreadingHTTPServer((args.listen_host, args.listen_port), handler_class) as server:
                 loge(f"[proxy] listening on {args.listen_host}:{args.listen_port} -> {args.target_url}")
