@@ -10,11 +10,18 @@ class Message:
         self._request_json_data = None
         self._response_json_data_list = []
         self._duration_seconds = None
+        self._status = "init"
 
     def add_request_json(self, json_data):
         if self._request_json_data is not None:
             raise ValueError("Request JSON data already exists for this message.")
         self._request_json_data = json_data
+
+    def get_status(self):
+        return self._status
+
+    def set_status(self, status):
+        self._status = status
 
     def add_response_json(self, json_data):
         self._response_json_data_list.append(json_data)
@@ -221,7 +228,8 @@ class Message:
 
 
 class MessageLogger:
-    def __init__(self):
+    def __init__(self, show_thinking:bool=False):
+        self._show_thinking = show_thinking
         self._messages = {}
 
     def create_message(self, mid, typ, timestamp=None):
@@ -235,6 +243,22 @@ class MessageLogger:
         
     def log_response(self, mid, json_data):
         message = self._messages.get(mid, None)
+        if self._show_thinking:
+            if message.get_typ() == "COMPLETIONS":
+                for choice in json_data.get("choices", []):
+                    content = choice.get("delta", {}).get("content", "")
+                    reasoning = choice.get("delta", {}).get("reasoning", "")
+                    if reasoning:
+                        if message.get_status() != "thinking":
+                            print(f"\n[--- Thinking ---]")
+                            message.set_status("thinking")
+                        print(reasoning, end="", flush=True)
+                    else:
+                        if message.get_status() == "thinking":
+                            print(f"\n[--- Done Thinking ---]")
+                            message.set_status("content")
+                    if content:
+                        print(content, end="", flush=True)
         message.add_response_json(json_data)
         
     def log_duration_seconds(self, mid, duration_seconds):

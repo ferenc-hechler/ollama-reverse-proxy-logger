@@ -29,6 +29,9 @@ request_counter = 0
 LOGLEVEL = 30
 
 
+SHOW_THINKING = True  # Set to True to show thinking messages in the log
+
+
 def loge(message):
     logp(message, file=sys.stderr, flush=True)
 
@@ -58,7 +61,7 @@ HOP_BY_HOP_HEADERS = {
 }
 
 
-MESSAGE_LOGGER = MessageLogger()  # Global instance of MessageLogger
+MESSAGE_LOGGER = MessageLogger(SHOW_THINKING)  # Global instance of MessageLogger
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -176,8 +179,9 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
             self.send_error(502, f"Bad gateway: {exc}")
             raise exc
         MESSAGE_LOGGER.log_duration_seconds(self.rid, sw.seconds())
-        MESSAGE_LOGGER.show_pretty_message(self.rid)
-        #logd(f"[{self.rid}] <- {sw.duration()}", flush=True)
+        # MESSAGE_LOGGER.show_pretty_message(self.rid)
+        # MESSAGE_LOGGER.show_short_message(self.rid)
+        # logd(f"[{self.rid}] <- {sw.duration()}", flush=True)
 
     def _read_request_body(self):
         content_length = self.headers.get("Content-Length")
