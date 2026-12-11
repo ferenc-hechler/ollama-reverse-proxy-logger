@@ -153,6 +153,7 @@ class Message:
                     for choice in json_obj.get("choices", []):
                         content = choice.get("delta", {}).get("content", "")
                         reasoning = choice.get("delta", {}).get("reasoning", "")
+                        tool_calls = choice.get("delta", {}).get("tool_calls", [])
                         finish_reason = choice.get("finish_reason", None)
                         thinking = reasoning != ""
                         if first:
@@ -166,6 +167,11 @@ class Message:
                                 result += f"\n[--- Done Thinking ---]\n"
                                 self.thinking = False
                         result += f"{reasoning}{content}"
+                        if tool_calls:
+                            for tool_call in tool_calls:
+                                tool_name = tool_call.get("function", {}).get("name", "?")
+                                tool_arguments = tool_call.get("function", {}).get("arguments", "?")
+                                result += f"\n[--- Tool Call: {tool_name}({tool_arguments}') ---]"
                         if finish_reason == "stop":
                             result += "'"
                     if "timings" in json_obj:
@@ -263,6 +269,7 @@ class MessageLogger:
                 for choice in json_data.get("choices", []):
                     content = choice.get("delta", {}).get("content", "")
                     reasoning = choice.get("delta", {}).get("reasoning", "")
+                    tool_calls = choice.get("delta", {}).get("tool_calls", [])
                     if reasoning:
                         if message.get_status() != "thinking":
                             print(f"\n[--- Thinking ---]")
@@ -274,6 +281,11 @@ class MessageLogger:
                             message.set_status("content")
                     if content:
                         print(content, end="", flush=True)
+                    if tool_calls:
+                        for tool_call in tool_calls:
+                            tool_name = tool_call.get("function", {}).get("name", "?")
+                            tool_arguments = tool_call.get("function", {}).get("arguments", "?")
+                            print(f"\n[--- Tool Call: {tool_name}({tool_arguments}') ---]")
         message.add_response_json(json_data)
         
     def log_duration_seconds(self, mid, duration_seconds):
