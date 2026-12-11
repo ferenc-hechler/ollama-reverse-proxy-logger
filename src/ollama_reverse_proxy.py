@@ -14,16 +14,23 @@ from urllib.parse import urlparse
 from utils import StopWatch, pretty_bytes, pretty_seconds, padl, padr
 from json_stream import JSONStream
 from message_logger import MessageLogger
+from message_logger_web import MessageLoggerWebServer
 
 dotenv.load_dotenv()  # Load environment variables from .env file
 
-DEFAULT_PORT = int(os.getenv("DEFAULT_PORT", "11535"))           # "11434"
 DEFAULT_HOST = os.getenv("DEFAULT_HOST", "localhost")
+DEFAULT_PORT = int(os.getenv("DEFAULT_PORT", "11535"))           # "11434"
 DEFAULT_TARGET = os.getenv("DEFAULT_TARGET", "localhost:11434")  # "http://192.168.2.xxx:11434",
+DEFAULT_WEB_UI_ENABLED = os.getenv("DEFAULT_WEB_UI_ENABLED", "true").lower() == "true"
+DEFAULT_WEB_UI_HOST = os.getenv("DEFAULT_WEB_UI_HOST", "127.0.0.1")
+DEFAULT_WEB_UI_PORT = int(os.getenv("DEFAULT_WEB_UI_PORT", "18080"))
 
 print(f"DEFAULT_HOST: {DEFAULT_HOST}")
 print(f"DEFAULT_PORT: {DEFAULT_PORT}")
 print(f"DEFAULT_TARGET: {DEFAULT_TARGET}")
+print(f"DEFAULT_WEB_UI_ENABLED: {DEFAULT_WEB_UI_ENABLED}")
+print(f"DEFAULT_WEB_UI_HOST: {DEFAULT_WEB_UI_HOST}")
+print(f"DEFAULT_WEB_UI_PORT: {DEFAULT_WEB_UI_PORT}")
 
 request_counter = 0
 LOGLEVEL = 30
@@ -551,11 +558,33 @@ def main():
         help="Target base URL, e.g. http://localhost:11434 (default: $DEFAULT_TARGET or 'localhost:11434')",
         default=DEFAULT_TARGET,
     )
+    parser.add_argument(
+        "--web-ui",
+        action="store_true",
+        help="Start web UI for live MessageLogger view",
+    )
+    parser.add_argument(
+        "--web-ui-host",
+        default=DEFAULT_WEB_UI_HOST,
+        help="Web UI bind host (default: $DEFAULT_WEB_UI_HOST or 127.0.0.1)",
+    )
+    parser.add_argument(
+        "--web-ui-port",
+        type=int,
+        default=DEFAULT_WEB_UI_PORT,
+        help="Web UI bind port (default: $DEFAULT_WEB_UI_PORT or 18080)",
+    )
     args = parser.parse_args()
 
     target = urlparse(args.target_url)
     if target.scheme not in {"http", "https"} or not target.netloc:
         raise ValueError("--target-url must be a full URL like http://localhost:11434")
+
+    web_ui = None
+    if args.web_ui or DEFAULT_WEB_UI_ENABLED:
+        web_ui = MessageLoggerWebServer(MESSAGE_LOGGER, host=args.web_ui_host, port=args.web_ui_port)
+        web_ui.start()
+        loge(f"[web-ui] listening on http://{args.web_ui_host}:{args.web_ui_port}/")
 
     handler_class = type("ConfiguredReverseProxyHandler", (ReverseProxyHandler,), {"target": target})
 

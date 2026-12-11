@@ -17,6 +17,18 @@ ollama serve
 python ollama_reverse_proxy.py --listen-host 0.0.0.0 --listen-port 11434 --target-url http://localhost:11535
 ```
 
+### Optional: Start with MessageLogger Web UI
+
+```bash
+python ollama_reverse_proxy.py --listen-host 0.0.0.0 --listen-port 11434 --target-url http://localhost:11535 --web-ui --web-ui-host 127.0.0.1 --web-ui-port 18080
+```
+
+Then open `http://127.0.0.1:18080/` in your browser.
+
+- The list defaults to `get_short()` per message (capped to max 10 lines in UI).
+- You can switch each message between `short`, `pretty`, and `full`.
+- Use `Refresh` to load new messages while the proxy keeps running.
+
 ### Terminal 3: Start Ollama CLI
 
 ```

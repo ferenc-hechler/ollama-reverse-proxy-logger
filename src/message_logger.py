@@ -1,5 +1,6 @@
 import time
 import json
+import threading
 from utils import fmtTime, shorten, pretty_seconds, padr, padl, pretty_bytes
 
 class Message:
@@ -231,18 +232,32 @@ class MessageLogger:
     def __init__(self, show_thinking:bool=False):
         self._show_thinking = show_thinking
         self._messages = {}
+        self._lock = threading.RLock()
 
     def create_message(self, mid, typ, timestamp=None):
         message = Message(mid, typ, timestamp)
-        self._messages[mid] = message
+        with self._lock:
+            self._messages[mid] = message
         return message
+
+    def _get_message(self, mid):
+        with self._lock:
+            return self._messages.get(mid, None)
+
+    def get_sorted_messages(self):
+        with self._lock:
+            return [self._messages[mid] for mid in sorted(self._messages.keys())]
     
     def log_request(self, mid, json_data):
-        message = self._messages.get(mid, None)
+        message = self._get_message(mid)
+        if message is None:
+            return
         message.add_request_json(json_data)
         
     def log_response(self, mid, json_data):
-        message = self._messages.get(mid, None)
+        message = self._get_message(mid)
+        if message is None:
+            return
         if self._show_thinking:
             if message.get_typ() == "COMPLETIONS":
                 for choice in json_data.get("choices", []):
@@ -262,33 +277,57 @@ class MessageLogger:
         message.add_response_json(json_data)
         
     def log_duration_seconds(self, mid, duration_seconds):
-        message = self._messages.get(mid, None)
+        message = self._get_message(mid)
+        if message is None:
+            return
         message.set_duration_seconds(duration_seconds)
+
+    @staticmethod
+    def _limit_lines(text: str, max_lines: int = 10) -> str:
+        lines = text.splitlines()
+        if len(lines) <= max_lines:
+            return text
+        remaining = len(lines) - max_lines
+        return "\n".join(lines[:max_lines]) + f"\n... ({remaining} more lines)"
+
+    def get_messages_for_web(self):
+        records = []
+        for message in self.get_sorted_messages():
+            short_text = self._limit_lines(message.get_short(), 10)
+            records.append({
+                "mid": message.get_mid(),
+                "typ": message.get_typ(),
+                "timestamp": message.get_timestamp(),
+                "short": short_text,
+                "pretty": message.get_pretty(),
+                "full": message.get_full(),
+            })
+        return records
         
     def show_messages(self):
-        for _, message in self._messages.items():
+        for message in self.get_sorted_messages():
             print(message.get_full())
 
     def show_short_messages(self):
-        for _, message in self._messages.items():
+        for message in self.get_sorted_messages():
             print(message.get_short())
 
     def show_pretty_messages(self):
-        for _, message in self._messages.items():
+        for message in self.get_sorted_messages():
             print(message.get_pretty())
 
     def show_message(self, mid):
-        message = self._messages.get(mid, None)
+        message = self._get_message(mid)
         if message:
             print(message.get_full())
 
     def show_pretty_message(self, mid):
-        message = self._messages.get(mid, None)
+        message = self._get_message(mid)
         if message:
             print(message.get_pretty())
 
     def show_short_message(self, mid):
-        message = self._messages.get(mid, None)
+        message = self._get_message(mid)
         if message:
             print(message.get_short())
 
