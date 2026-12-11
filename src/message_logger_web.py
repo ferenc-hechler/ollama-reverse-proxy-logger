@@ -68,6 +68,22 @@ class MessageLoggerWebServer:
 
                 self.send_error(404, "Not found")
 
+            def do_DELETE(self):
+                if self.path.startswith("/api/messages/"):
+                    try:
+                        mid_str = self.path.split("/")[-1]
+                        mid = int(mid_str)
+                        if message_logger.delete_message(mid):
+                            self.send_response(200)
+                            self.end_headers()
+                        else:
+                            self.send_error(404, "Message not found")
+                    except ValueError:
+                        self.send_error(400, "Invalid message ID")
+                    return
+
+                self.send_error(404, "Not found")
+
             def log_message(self, fmt, *args):
                 return
 
@@ -89,6 +105,9 @@ def _html_page():
     .card { background: #fff; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
     .header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #eee; }
     .title { font-weight: bold; }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    .delete-btn { background: none; border: none; cursor: pointer; font-size: 1.2em; color: #cc0000; padding: 0; }
+    .delete-btn:hover { color: #ff0000; }
     pre { margin: 0; padding: 10px; background: #fcfcfc; overflow-x: auto; white-space: pre-wrap; }
     .muted { color: #666; }
   </style>
@@ -129,11 +148,14 @@ def _html_page():
         title.className = 'title';
         title.textContent = '[' + msg.mid + '] ' + msg.typ + ' - ' + formatTimestamp(msg.timestamp);
 
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+
         const selector = document.createElement('select');
-        for (const v of ['short', 'pretty', 'full']) {
+        for (const v of ['short', 'pretty', 'full', 'pretty_response']) {
           const option = document.createElement('option');
           option.value = v;
-          option.textContent = v;
+          option.textContent = v.replace('_', '-');
           selector.appendChild(option);
         }
         selector.value = view;
@@ -142,8 +164,30 @@ def _html_page():
           content.textContent = msg[selector.value] || '';
         });
 
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'delete-btn';
+        deleteBtn.innerHTML = '🗑️';
+        deleteBtn.title = 'Delete message';
+        deleteBtn.addEventListener('click', async () => {
+          if (confirm('Are you sure you want to delete this message?')) {
+            try {
+              const response = await fetch('/api/messages/' + msg.mid, { method: 'DELETE' });
+              if (response.ok) {
+                refresh();
+              } else {
+                alert('Failed to delete message');
+              }
+            } catch (err) {
+              console.error(err);
+              alert('Error deleting message');
+            }
+          }
+        });
+
+        actions.appendChild(selector);
+        actions.appendChild(deleteBtn);
         header.appendChild(title);
-        header.appendChild(selector);
+        header.appendChild(actions);
 
         const content = document.createElement('pre');
         content.textContent = msg[view] || '';

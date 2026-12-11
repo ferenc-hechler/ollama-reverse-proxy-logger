@@ -214,6 +214,16 @@ class Message:
         result += f"\n[{self._mid}] <- {duration_str}"
         return result
 
+    def get_pretty_response(self):
+        result = f"[{self._mid}] -> {fmtTime(self.get_timestamp())} {self.get_typ()}"
+        if self._request_json_data:
+            result += f"\n  Request: {shorten(json.dumps(self._request_json_data))}"
+        if self._response_json_data_list:
+            result += f"\n  Responses: {self.pretty_response()}"
+        duration_str = f"{pretty_seconds(self.get_duration_seconds())} " if self.get_duration_seconds() is not None else ""
+        result += f"\n[{self._mid}] <- {duration_str}"
+        return result
+
     def get_short(self):
         result = f"[{self._mid}] -> {fmtTime(self.get_timestamp())} {self.get_typ()}"
         if self._request_json_data:
@@ -249,6 +259,13 @@ class MessageLogger:
     def _get_message(self, mid):
         with self._lock:
             return self._messages.get(mid, None)
+
+    def delete_message(self, mid):
+        with self._lock:
+            if mid in self._messages:
+                del self._messages[mid]
+                return True
+            return False
 
     def get_sorted_messages(self):
         with self._lock:
@@ -312,6 +329,7 @@ class MessageLogger:
                 "timestamp": message.get_timestamp(),
                 "short": short_text,
                 "pretty": message.get_pretty(),
+                "pretty_response": message.get_pretty_response(),
                 "full": message.get_full(),
             })
         return records
