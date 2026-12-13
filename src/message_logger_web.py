@@ -1,6 +1,8 @@
 import json
 import threading
 import time
+import os
+import psutil
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
@@ -52,10 +54,13 @@ class MessageLoggerWebServer:
                     return
 
                 if self.path == "/api/messages":
+                    process = psutil.Process(os.getpid())
+                    rss_mb = process.memory_info().rss / (1024 * 1024)
                     payload = {
                         "server_time": time.time(),
                         "count": len(message_logger.get_sorted_messages()),
                         "messages": message_logger.get_messages_for_web(),
+                        "rss_memory": rss_mb,
                     }
                     body = json.dumps(payload).encode("utf-8")
                     self.send_response(200)
@@ -115,6 +120,7 @@ def _html_page():
 <body>
   <div class=\"toolbar\">
     <button id=\"refreshBtn\" type=\"button\">Refresh</button>
+    <span id=\"memory\" class=\"muted\">Memory: -- MB</span>
     <span id=\"status\" class=\"muted\">Loading...</span>
   </div>
   <div id=\"list\" class=\"container\"></div>
@@ -200,6 +206,7 @@ def _html_page():
 
     async function refresh() {
       const status = document.getElementById('status');
+      const memory = document.getElementById('memory');
       status.textContent = 'Refreshing...';
       try {
         const response = await fetch('/api/messages', { cache: 'no-store' });
@@ -208,6 +215,9 @@ def _html_page():
         }
         const data = await response.json();
         render(data.messages || []);
+        if (data.rss_memory !== undefined) {
+          memory.textContent = 'Memory: ' + data.rss_memory.toFixed(2) + ' MB';
+        }
         status.textContent = 'Messages: ' + (data.count || 0) + ' | Updated: ' + new Date().toLocaleTimeString();
       } catch (err) {
         status.textContent = 'Refresh failed: ' + err;
