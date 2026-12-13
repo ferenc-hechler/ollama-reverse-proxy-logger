@@ -168,6 +168,8 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
                 request_body = json.dumps(request_json).encode("utf-8")
                 if "content-length" in upstream_headers:
                     upstream_headers["content-length"] = len(request_body) if request_body else 0
+            if self.request_type == "SHOW_MODEL":
+                self.request_json = json.loads(request_body)
             if request_body:
                 MESSAGE_LOGGER.log_request(self.rid, json.loads(request_body))
 
@@ -267,7 +269,25 @@ class ReverseProxyHandler(BaseHTTPRequestHandler):
 
         # first = True
         while True:
-            chunk = upstream_response.read(4096)
+            
+            if self.request_type == "SHOW_MODEL":
+                chunk = upstream_response.read(999999)  # Read a larger chunk for SHOW_MODEL to capture the full JSON response
+                if chunk:
+                    model_name = self.request_json.get("model")
+                    print(f"chunk: {chunk.decode('utf-8')}")
+                    json_info = json.loads(chunk.decode('utf-8'))  # Ensure the chunk is valid JSON
+                    mi_general_basename = json_info.get("model_info", {}).get("general.basename", None)
+                    print(f"model_info/general.basename: {mi_general_basename}")
+                    if mi_general_basename is not None:
+                        json_info.get("model_info")["general.basename"]=model_name  # Override the general.basename with the model name from the request
+                        chunk = json.dumps(json_info).encode("utf-8")  # Convert the modified JSON back to bytes
+                    pi_general_basename = json_info.get("projector_info", {}).get("general.basename", None)
+                    print(f"projector_info/general.basename: {pi_general_basename}")
+                    if pi_general_basename is not None:
+                        json_info.get("projector_info")["general.basename"]=model_name  # Override the general.basename with the model name from the request
+                        chunk = json.dumps(json_info).encode("utf-8")  # Convert the modified JSON back to bytes
+            else:
+                chunk = upstream_response.read(4096)
             if not chunk:
                 break
 
