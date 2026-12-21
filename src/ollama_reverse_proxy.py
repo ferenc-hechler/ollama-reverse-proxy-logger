@@ -25,18 +25,20 @@ DEFAULT_WEB_UI_ENABLED = os.getenv("DEFAULT_WEB_UI_ENABLED", "true").lower() == 
 DEFAULT_WEB_UI_HOST = os.getenv("DEFAULT_WEB_UI_HOST", "127.0.0.1")
 DEFAULT_WEB_UI_PORT = int(os.getenv("DEFAULT_WEB_UI_PORT", "18080"))
 
+SHOW_THINKING = os.getenv("SHOW_THINKING", "true").lower() == "true"  # Set to True to show thinking messages in the log
+MAX_MESSAGES = int(os.getenv("MAX_MESSAGES", "32"))                    # Maximum number of messages to keep in memory for the web UI, use 0 for unlimited
+
 print(f"DEFAULT_HOST: {DEFAULT_HOST}")
 print(f"DEFAULT_PORT: {DEFAULT_PORT}")
 print(f"DEFAULT_TARGET: {DEFAULT_TARGET}")
 print(f"DEFAULT_WEB_UI_ENABLED: {DEFAULT_WEB_UI_ENABLED}")
 print(f"DEFAULT_WEB_UI_HOST: {DEFAULT_WEB_UI_HOST}")
 print(f"DEFAULT_WEB_UI_PORT: {DEFAULT_WEB_UI_PORT}")
+print(f"SHOW_THINKING: {SHOW_THINKING}")
+print(f"MAX_MESSAGES: {MAX_MESSAGES}")
 
 request_counter = 0
 LOGLEVEL = 30
-
-
-SHOW_THINKING = True  # Set to True to show thinking messages in the log
 
 
 def loge(message):
@@ -68,7 +70,7 @@ HOP_BY_HOP_HEADERS = {
 }
 
 
-MESSAGE_LOGGER = MessageLogger(SHOW_THINKING)  # Global instance of MessageLogger
+MESSAGE_LOGGER = MessageLogger(show_thinking=SHOW_THINKING, max_messages=MAX_MESSAGES)  # Global instance of MessageLogger
 
 
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):

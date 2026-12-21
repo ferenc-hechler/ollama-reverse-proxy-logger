@@ -245,12 +245,14 @@ class Message:
 
 
 class MessageLogger:
-    def __init__(self, show_thinking:bool=False):
+    def __init__(self, show_thinking:bool=False, max_messages:int=0):
         self._show_thinking = show_thinking
+        self._max_messages = max_messages
         self._messages = {}
         self._lock = threading.RLock()
 
     def create_message(self, mid, typ, timestamp=None):
+        self.cleanup_old_messages()
         message = Message(mid, typ, timestamp)
         with self._lock:
             self._messages[mid] = message
@@ -259,6 +261,17 @@ class MessageLogger:
     def _get_message(self, mid):
         with self._lock:
             return self._messages.get(mid, None)
+
+    def cleanup_old_messages(self):
+        if self._max_messages == 0 or len(self._messages) <= self._max_messages:
+            return
+        with self._lock:
+            if len(self._messages) <= self._max_messages:
+                return
+            sorted_mids = sorted(self._messages.keys())
+            num_to_delete = len(self._messages) - self._max_messages
+            for mid in sorted_mids[:num_to_delete]:
+                del self._messages[mid]
 
     def delete_message(self, mid):
         with self._lock:
